@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="برنامج شخصي لتسجيل المصاريف بالدينار العراقي والدولار">
+  <title>مصاريفي | My Expenses</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">د.ع</div>
+        <div>
+          <h1>مصاريفي</h1>
+          <p>إدارة مصاريفك بذكاء</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button class="rate-chip" id="openRateBtn" type="button" title="تعديل سعر صرف الدولار">
+          <span>💵</span>
+          <span id="rateChipText">1$ = 1,500 د.ع</span>
+        </button>
+        <button class="icon-button" id="themeToggle" aria-label="تبديل المظهر" title="تبديل المظهر">
+          <span id="themeIcon">☀</span>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="welcome-row">
+        <div>
+          <p class="eyebrow" id="todayLabel">ملخص مصاريفك</p>
+          <h2>أهلاً بك 👋</h2>
+          <p class="muted">تابع أين تذهب أموالك</p>
+        </div>
+        <div class="date-chip" id="dateChip"></div>
+      </section>
+
+      <!-- بطاقات الإحصائيات الرئيسية -->
+      <section class="stats-grid" aria-label="ملخص المصاريف">
+        <article class="stat-card stat-primary">
+          <span class="stat-label">مصروفات هذا الشهر</span>
+          <strong id="monthTotal">0 د.ع</strong>
+          <span class="stat-usd" id="monthTotalUsd">≈ $0.00</span>
+          <div class="stat-meta-row">
+            <span class="stat-foot" id="monthCount">0 عملية</span>
+            <span class="compare-badge" id="monthCompare" hidden></span>
+          </div>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">مصروفات اليوم</span>
+          <strong id="todayTotal">0 د.ع</strong>
+          <span class="stat-foot">خلال اليوم الحالي</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">مصروفات هذا الأسبوع</span>
+          <strong id="weekTotal">0 د.ع</strong>
+          <span class="stat-foot">من السبت إلى اليوم</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">متوسط الصرف اليومي</span>
+          <strong id="dailyAverage">0 د.ع</strong>
+          <span class="stat-foot">لهذا الشهر</span>
+        </article>
+      </section>
+
+      <!-- قسم التحليلات: الرسم البياني + أعلى مصروف وأكثر تصنيف -->
+      <section class="panel analytics-panel" id="analyticsSection">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">نظرة ذكية</p>
+            <h3>تحليل مصاريف هذا الشهر</h3>
+          </div>
+          <span class="backup-icon">📊</span>
+        </div>
+
+        <div class="insights-strip">
+          <div class="insight-box">
+            <span class="insight-label">أعلى مصروف هذا الشهر</span>
+            <strong id="highestExpenseValue">لا يوجد</strong>
+            <small id="highestExpenseMeta">—</small>
+          </div>
+          <div class="insight-box">
+            <span class="insight-label">أكثر تصنيف صرفاً</span>
+            <strong id="topCategoryValue">لا يوجد</strong>
+            <small id="topCategoryMeta">—</small>
+          </div>
+        </div>
+
+        <div class="chart-layout">
+          <div class="donut-wrap" id="donutChartWrap"></div>
+          <div class="chart-legend" id="chartLegend"></div>
+        </div>
+      </section>
+
+      <!-- قسم القوالب السريعة (المصاريف المتكررة) -->
+      <section class="panel templates-panel" id="templatesSection">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">إضافة بضغطة واحدة</p>
+            <h3>المصاريف المتكررة</h3>
+          </div>
+          <button class="small-button" id="openTemplateDialogBtn" type="button">＋ قالب جديد</button>
+        </div>
+
+        <div id="templatesList" class="templates-grid"></div>
+        <p class="muted small-copy templates-empty" id="templatesEmpty">
+          احفظ مصاريفك المتكررة (مثل: اشتراك إنترنت، مولدة، قهوة، كروة) لتسجيلها بضغطة زر.
+        </p>
+      </section>
+
+      <!-- نموذج إضافة / تعديل مصروف -->
+      <section class="panel add-panel" id="addExpenseSection">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">عملية جديدة</p>
+            <h3 id="formTitle">إضافة مصروف</h3>
+          </div>
+          <span class="plus-badge">＋</span>
+        </div>
+
+        <form id="expenseForm">
+          <input type="hidden" id="expenseId">
+
+          <div class="label-row">
+            <label for="amount">المبلغ</label>
+            <div class="currency-toggle" role="group" aria-label="اختيار العملة">
+              <button type="button" class="currency-btn active" data-currency="IQD">د.ع</button>
+              <button type="button" class="currency-btn" data-currency="USD">دولار $</button>
+            </div>
+          </div>
+
+          <div class="amount-wrap">
+            <input id="amount" type="number" min="0.01" step="any" inputmode="decimal" placeholder="مثلاً 25000" required>
+            <span id="amountCurrencyLabel">د.ع</span>
+          </div>
+          <div class="conversion-hint" id="conversionHint" hidden></div>
+
+          <label for="reason">سبب الصرف</label>
+          <input id="reason" type="text" maxlength="100" placeholder="مثلاً: شراء سماعات" required>
+
+          <div class="form-grid">
+            <div>
+              <div class="label-row">
+                <label for="category">التصنيف</label>
+                <button type="button" class="text-link-btn" id="openCategoriesBtn">إدارة التصنيفات</button>
+              </div>
+              <select id="category"></select>
+            </div>
+            <div>
+              <label for="paymentMethod">طريقة الدفع</label>
+              <select id="paymentMethod">
+                <option value="كاش">💵 كاش</option>
+                <option value="زين كاش">📱 زين كاش</option>
+                <option value="ماستر كارد">💳 ماستر كارد</option>
+                <option value="تحويل بنكي">🏦 تحويل بنكي</option>
+                <option value="أخرى">🔹 أخرى</option>
+              </select>
+            </div>
+          </div>
+
+          <label for="expenseDate">التاريخ والوقت</label>
+          <input id="expenseDate" type="datetime-local" required>
+
+          <label for="note">ملاحظة إضافية <span class="optional">(اختياري)</span></label>
+          <textarea id="note" rows="2" maxlength="300" placeholder="أي تفاصيل تريد تذكرها..."></textarea>
+
+          <div class="form-actions">
+            <button class="primary-button" type="submit" id="saveExpenseBtn">حفظ المصروف</button>
+            <button class="secondary-button" type="button" id="cancelEditBtn" hidden>إلغاء التعديل</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- سجل المصاريف والفلاتر -->
+      <section class="panel history-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">أموالك بالتفصيل</p>
+            <h3>سجل المصاريف</h3>
+          </div>
+          <span class="count-pill" id="visibleCount">0 عملية</span>
+        </div>
+
+        <div class="filter-tabs" role="group" aria-label="فلترة حسب الفترة">
+          <button class="filter-tab active" data-period="all">الكل</button>
+          <button class="filter-tab" data-period="today">اليوم</button>
+          <button class="filter-tab" data-period="week">الأسبوع</button>
+          <button class="filter-tab" data-period="month">الشهر</button>
+        </div>
+
+        <div class="filter-extra">
+          <input id="searchInput" type="search" placeholder="ابحث عن سبب الصرف أو ملاحظة...">
+          <select id="monthFilter" aria-label="اختيار الشهر">
+            <option value="all">كل الأشهر</option>
+          </select>
+        </div>
+
+        <div class="filter-advanced">
+          <select id="categoryFilter" aria-label="فلترة حسب التصنيف">
+            <option value="all">كل التصنيفات</option>
+          </select>
+          <select id="paymentFilter" aria-label="فلترة حسب طريقة الدفع">
+            <option value="all">كل طرق الدفع</option>
+            <option value="كاش">كاش</option>
+            <option value="زين كاش">زين كاش</option>
+            <option value="ماستر كارد">ماستر كارد</option>
+            <option value="تحويل بنكي">تحويل بنكي</option>
+            <option value="أخرى">أخرى</option>
+          </select>
+          <select id="sortFilter" aria-label="ترتيب المصاريف">
+            <option value="newest">الأحدث أولاً</option>
+            <option value="oldest">الأقدم أولاً</option>
+            <option value="highest">الأعلى مبلغاً</option>
+            <option value="lowest">الأقل مبلغاً</option>
+          </select>
+        </div>
+
+        <div class="custom-range">
+          <div>
+            <label for="fromDate">من</label>
+            <input type="date" id="fromDate">
+          </div>
+          <div>
+            <label for="toDate">إلى</label>
+            <input type="date" id="toDate">
+          </div>
+          <button class="small-button" id="applyRangeBtn" type="button">تطبيق</button>
+          <button class="small-button ghost" id="clearRangeBtn" type="button">مسح</button>
+        </div>
+
+        <div class="history-summary">
+          <div class="summary-right">
+            <span>مجموع النتائج</span>
+            <button type="button" class="danger-chip-btn" id="deleteAllBtn" hidden>
+              🗑️ حذف الكل
+            </button>
+          </div>
+          <div class="summary-totals">
+            <strong id="filteredTotal">0 د.ع</strong>
+            <small id="filteredTotalUsd">≈ $0.00</small>
+          </div>
+        </div>
+
+        <div id="expenseList" class="expense-list"></div>
+
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">🧾</div>
+          <strong>لا توجد مصاريف هنا</strong>
+          <p>أضف أول مصروف لك من النموذج أعلاه.</p>
+        </div>
+      </section>
+
+      <!-- تصدير تقرير PDF -->
+      <section class="panel tools-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">تقارير مصاريفك</p>
+            <h3>تصدير تقرير PDF</h3>
+          </div>
+          <span class="backup-icon">📄</span>
+        </div>
+
+        <p class="muted small-copy">
+          حمّل تقريراً منظماً بصيغة PDF يتضمن ملخص التصنيفات وجدول العمليات التفصيلي حسب البحث والفلاتر المختارة حالياً.
+        </p>
+
+        <div class="backup-actions">
+          <button class="primary-button" id="exportBtn" type="button">
+            تحميل تقرير PDF
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>مصاريفي</span>
+      <span>بياناتك تبقى على جهازك</span>
+    </footer>
+  </div>
+
+  <!-- نافذة إدارة التصنيفات المخصصة -->
+  <dialog id="categoriesDialog" class="modal">
+    <div class="modal-head">
+      <h3>إدارة التصنيفات</h3>
+      <button type="button" class="icon-button modal-close" data-close-dialog="categoriesDialog">✕</button>
+    </div>
+    <form id="categoryForm" class="modal-form">
+      <div class="form-grid">
+        <div>
+          <label for="newCategoryName">اسم التصنيف</label>
+          <input id="newCategoryName" type="text" maxlength="30" placeholder="مثلاً: اشتراكات" required>
+        </div>
+        <div>
+          <label for="newCategoryIcon">الأيقونة (إيموجي)</label>
+          <input id="newCategoryIcon" type="text" maxlength="4" placeholder="مثلاً: ☕" value="📌" required>
+        </div>
+      </div>
+      <button type="submit" class="primary-button">إضافة التصنيف</button>
+    </form>
+    <div class="modal-list" id="customCategoriesList"></div>
+  </dialog>
+
+  <!-- نافذة إضافة قالب مصروف متكرر -->
+  <dialog id="templateDialog" class="modal">
+    <div class="modal-head">
+      <h3>إضافة قالب سريع</h3>
+      <button type="button" class="icon-button modal-close" data-close-dialog="templateDialog">✕</button>
+    </div>
+    <form id="templateForm" class="modal-form">
+      <label for="tplReason">اسم المصروف</label>
+      <input id="tplReason" type="text" maxlength="60" placeholder="مثلاً: اشتراك إنترنت" required>
+
+      <div class="form-grid">
+        <div>
+          <label for="tplAmount">المبلغ (د.ع)</label>
+          <input id="tplAmount" type="number" min="1" step="1" placeholder="35000" required>
+        </div>
+        <div>
+          <label for="tplCategory">التصنيف</label>
+          <select id="tplCategory"></select>
+        </div>
+      </div>
+
+      <label for="tplPayment">طريقة الدفع</label>
+      <select id="tplPayment">
+        <option value="كاش">💵 كاش</option>
+        <option value="زين كاش">📱 زين كاش</option>
+        <option value="ماستر كارد">💳 ماستر كارد</option>
+        <option value="تحويل بنكي">🏦 تحويل بنكي</option>
+        <option value="أخرى">🔹 أخرى</option>
+      </select>
+
+      <button type="submit" class="primary-button">حفظ القالب</button>
+    </form>
+  </dialog>
+
+  <!-- نافذة تعديل سعر صرف الدولار -->
+  <dialog id="rateDialog" class="modal">
+    <div class="modal-head">
+      <h3>سعر صرف الدولار</h3>
+      <button type="button" class="icon-button modal-close" data-close-dialog="rateDialog">✕</button>
+    </div>
+    <form id="rateForm" class="modal-form">
+      <label for="exchangeRateInput">سعر 1 دولار بالدينار العراقي</label>
+      <div class="amount-wrap">
+        <input id="exchangeRateInput" type="number" min="100" step="1" placeholder="1500" required>
+        <span>د.ع</span>
+      </div>
+      <p class="muted small-copy">يُستخدم هذا السعر لتحويل المصاريف المدخلة بالدولار وعرض المكافئ بالدولار في الإحصائيات.</p>
+      <button type="submit" class="primary-button">حفظ السعر</button>
+    </form>
+  </dialog>
+
+  <!-- الإشعار السفلي مع زر التراجع -->
+  <div class="toast" id="toast" role="status">
+    <span id="toastMessage"></span>
+    <button type="button" class="toast-undo" id="toastUndoBtn" hidden>تراجع</button>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

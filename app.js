@@ -843,7 +843,7 @@ async function undoDelete() {
 }
 
 // =========================================================
-// وصف الفلاتر وتصدير تقرير PDF مع ملخص التصنيفات
+// وصف الفلاتر وتصدير تقرير PDF فعلي للهاتف والكمبيوتر
 // =========================================================
 
 function getReportFilterDescription() {
@@ -978,15 +978,16 @@ async function exportPDF() {
             `;
         }).join("");
 
+        // إبعاد العنصر خارج الشاشة تماماً حتى لا يظهر للمستخدم
         wrapper = document.createElement("div");
         wrapper.style.cssText = `
             position: fixed;
             top: 0;
-            left: 0;
+            left: -10000px;
             width: 740px;
             background: #ffffff;
-            z-index: -9999;
             pointer-events: none;
+            z-index: -1;
         `;
 
         const container = document.createElement("div");
@@ -1090,9 +1091,11 @@ async function exportPDF() {
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
 
+        const fileName = `تقرير-مصاريفي-${dateKey(now)}.pdf`;
+
         const options = {
             margin: [10, 8, 10, 8],
-            filename: `تقرير-مصاريفي-${dateKey(now)}.pdf`,
+            filename: fileName,
             image: { type: "jpeg", quality: 0.98 },
             html2canvas: {
                 scale: 2,
@@ -1109,9 +1112,35 @@ async function exportPDF() {
             pagebreak: { mode: ["avoid-all", "css", "legacy"] }
         };
 
-        await html2pdf().set(options).from(container).save();
-        showToast("تم تحميل تقرير PDF بنجاح.");
+        const pdfBlob = await html2pdf().set(options).from(container).outputPdf("blob");
+
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+        const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
+
+        if (isIOS && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+                files: [pdfFile],
+                title: "تقرير مصاريفي",
+                text: `تقرير المصاريف (${filterDescription})`
+            });
+            showToast("تم تجهيز ملف PDF بنجاح.");
+        } else {
+            const blobUrl = URL.createObjectURL(pdfBlob);
+            const link = document.createElement("a");
+            link.href = blobUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+            showToast("تم تحميل تقرير PDF بنجاح.");
+        }
     } catch (error) {
+        if (error && error.name === "AbortError") {
+            return;
+        }
         console.error(error);
         showToast("حدث خطأ أثناء إنشاء ملف PDF.", "error");
     } finally {

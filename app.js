@@ -1,18 +1,29 @@
 const DB_NAME = "MyExpensesDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "expenses";
+const INCOME_STORE = "incomes";
 const SETTINGS_KEY = "myExpensesSettings";
 const CUSTOM_CATS_KEY = "myExpensesCustomCategories";
 const TEMPLATES_KEY = "myExpensesTemplates";
 
 let db;
 let expenses = [];
+let incomes = [];
+let activeView = "expenses";
+
+// حالة فلاتر المصاريف
 let activePeriod = "all";
 let customRange = null;
 let activeCurrency = "IQD";
+
+// حالة فلاتر المستلمات
+let incActivePeriod = "all";
+let incCustomRange = null;
+let incActiveCurrency = "IQD";
+
 let exchangeRate = 1500;
 let toastTimer;
-let lastDeletedExpenses = [];
+let lastDeletedAction = null; // { type: "expenses" | "incomes", items: [] }
 
 const $ = (id) => document.getElementById(id);
 
@@ -66,7 +77,7 @@ const startOfWeek = (d) => {
 };
 
 // =========================================================
-// قاعدة البيانات المحلية (IndexedDB)
+// قاعدة البيانات المحلية (IndexedDB) — مصاريف + مستلمات
 // =========================================================
 
 function openDatabase() {
@@ -81,6 +92,12 @@ function openDatabase() {
                     autoIncrement: true
                 });
             }
+            if (!database.objectStoreNames.contains(INCOME_STORE)) {
+                database.createObjectStore(INCOME_STORE, {
+                    keyPath: "id",
+                    autoIncrement: true
+                });
+            }
         };
 
         request.onsuccess = () => resolve(request.result);
@@ -88,48 +105,44 @@ function openDatabase() {
     });
 }
 
-function store(mode = "readonly") {
-    return db.transaction(STORE_NAME, mode).objectStore(STORE_NAME);
-}
-
-function getAllExpenses() {
+function getAllFromStore(storeName) {
     return new Promise((resolve, reject) => {
-        const request = store().getAll();
+        const request = db.transaction(storeName, "readonly").objectStore(storeName).getAll();
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(request.error);
     });
 }
 
-function saveExpense(record) {
+function saveToStore(storeName, record) {
     return new Promise((resolve, reject) => {
-        const request = store("readwrite").put(record);
+        const request = db.transaction(storeName, "readwrite").objectStore(storeName).put(record);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
     });
 }
 
-function saveMultipleExpenses(records) {
+function saveMultipleToStore(storeName, records) {
     return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const os = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(storeName, "readwrite");
+        const os = tx.objectStore(storeName);
         records.forEach((rec) => os.put(rec));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
     });
 }
 
-function deleteExpense(id) {
+function deleteFromStore(storeName, id) {
     return new Promise((resolve, reject) => {
-        const request = store("readwrite").delete(Number(id));
+        const request = db.transaction(storeName, "readwrite").objectStore(storeName).delete(Number(id));
         request.onsuccess = () => resolve();
         request.onerror = () => reject(request.error);
     });
 }
 
-function deleteMultipleExpenses(ids) {
+function deleteMultipleFromStore(storeName, ids) {
     return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const os = tx.objectStore(STORE_NAME);
+        const tx = db.transaction(storeName, "readwrite");
+        const os = tx.objectStore(storeName);
         ids.forEach((id) => os.delete(Number(id)));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
@@ -187,6 +200,32 @@ function saveTemplates(list) {
 }
 
 // =========================================================
+// التبديل بين واجهة المصاريف وواجهة المستلمات
+// =========================================================
+
+function switchView(view) {
+    activeView = view === "incomes" ? "incomes" : "expenses";
+
+    document.querySelectorAll(".view-tab").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.view === activeView);
+    });
+
+    $("expensesView").hidden = activeView !== "expenses";
+    $("incomesView").hidden = activeView !== "incomes";
+
+    $("welcomeSub").textContent =
+        activeView === "incomes"
+            ? "سجّل وتابع جميع المبالغ التي تستلمها"
+            : "تابع أين تذهب أموالك";
+
+    if (activeView === "incomes") {
+        $("incDate").value = localDateTimeValue();
+    } else {
+        $("expenseDate").value = localDateTimeValue();
+    }
+}
+
+// =========================================================
 // الرسائل والتنبيهات + زر التراجع (Undo)
 // =========================================================
 
@@ -207,7 +246,7 @@ function showToast(message, type = "success", allowUndo = false) {
         toast.classList.remove("show");
         undoBtn.hidden = true;
         if (allowUndo) {
-            lastDeletedExpenses = [];
+            lastDeletedAction = null;
         }
     }, allowUndo ? 6000 : 2800);
 }
@@ -273,7 +312,7 @@ function initDateLabels() {
 }
 
 // =========================================================
-// تحديث قوائم التصنيفات
+// التصنيفات المخصصة والقوالب السريعة
 // =========================================================
 
 function populateCategorySelects() {
@@ -317,10 +356,6 @@ function renderCustomCategoriesList() {
     `).join("");
 }
 
-// =========================================================
-// القوالب السريعة (المصاريف المتكررة)
-// =========================================================
-
 function renderTemplates() {
     const list = getTemplates();
     const container = $("templatesList");
@@ -355,8 +390,8 @@ async function applyTemplate(id) {
     };
 
     try {
-        await saveExpense(record);
-        expenses = await getAllExpenses();
+        await saveToStore(STORE_NAME, record);
+        expenses = await getAllFromStore(STORE_NAME);
         renderAll();
         showToast(`تمت إضافة "${tpl.reason}" بنجاح.`);
     } catch (error) {
@@ -366,42 +401,43 @@ async function applyTemplate(id) {
 }
 
 // =========================================================
-// لوحة التحكم ومقارنة الشهر السابق
+// دوال مساعدة للإحصائيات
 // =========================================================
 
-function getMonthExpenses(year, month) {
-    return expenses.filter((e) => {
+function getItemsForMonth(list, year, month) {
+    return list.filter((e) => {
         const d = parseDate(e.date);
         return d.getFullYear() === year && d.getMonth() === month;
     });
 }
 
+function sumAmounts(list) {
+    return list.reduce((total, item) => total + Number(item.amount || 0), 0);
+}
+
+// =========================================================
+// لوحة التحكم: المصاريف
+// =========================================================
+
 function renderDashboard() {
     const now = new Date();
-    const monthItems = getMonthExpenses(now.getFullYear(), now.getMonth());
+    const monthItems = getItemsForMonth(expenses, now.getFullYear(), now.getMonth());
 
     const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const prevMonthItems = getMonthExpenses(prevDate.getFullYear(), prevDate.getMonth());
+    const prevMonthItems = getItemsForMonth(expenses, prevDate.getFullYear(), prevDate.getMonth());
 
-    const todayItems = expenses.filter(
-        (e) => dateKey(parseDate(e.date)) === dateKey(now)
-    );
-
+    const todayItems = expenses.filter((e) => dateKey(parseDate(e.date)) === dateKey(now));
     const weekStart = startOfWeek(now);
-    const weekItems = expenses.filter(
-        (e) => parseDate(e.date) >= weekStart && parseDate(e.date) <= now
-    );
+    const weekItems = expenses.filter((e) => parseDate(e.date) >= weekStart && parseDate(e.date) <= now);
 
-    const sum = (list) => list.reduce((total, item) => total + Number(item.amount), 0);
-
-    const monthSum = sum(monthItems);
-    const prevMonthSum = sum(prevMonthItems);
+    const monthSum = sumAmounts(monthItems);
+    const prevMonthSum = sumAmounts(prevMonthItems);
 
     $("monthTotal").textContent = money(monthSum);
     $("monthTotalUsd").textContent = moneyUsd(monthSum);
     $("monthCount").textContent = `${monthItems.length.toLocaleString("en-US")} عملية`;
-    $("todayTotal").textContent = money(sum(todayItems));
-    $("weekTotal").textContent = money(sum(weekItems));
+    $("todayTotal").textContent = money(sumAmounts(todayItems));
+    $("weekTotal").textContent = money(sumAmounts(weekItems));
 
     const daysElapsed = now.getDate();
     $("dailyAverage").textContent = money(daysElapsed ? monthSum / daysElapsed : 0);
@@ -428,12 +464,42 @@ function renderDashboard() {
 }
 
 // =========================================================
-// التحليلات: الرسم البياني الدائري + أعلى مصروف وأكثر تصنيف
+// لوحة التحكم: المستلمات + صافي الرصيد
+// =========================================================
+
+function renderIncomeDashboard() {
+    const now = new Date();
+    const incMonthItems = getItemsForMonth(incomes, now.getFullYear(), now.getMonth());
+    const expMonthItems = getItemsForMonth(expenses, now.getFullYear(), now.getMonth());
+
+    const incTodayItems = incomes.filter((e) => dateKey(parseDate(e.date)) === dateKey(now));
+    const weekStart = startOfWeek(now);
+    const incWeekItems = incomes.filter((e) => parseDate(e.date) >= weekStart && parseDate(e.date) <= now);
+
+    const incMonthSum = sumAmounts(incMonthItems);
+    const expMonthSum = sumAmounts(expMonthItems);
+    const netBalance = incMonthSum - expMonthSum;
+
+    $("incMonthTotal").textContent = money(incMonthSum);
+    $("incMonthTotalUsd").textContent = moneyUsd(incMonthSum);
+    $("incMonthCount").textContent = `${incMonthItems.length.toLocaleString("en-US")} عملية`;
+    $("incTodayTotal").textContent = money(sumAmounts(incTodayItems));
+    $("incWeekTotal").textContent = money(sumAmounts(incWeekItems));
+
+    const netEl = $("incNetBalance");
+    netEl.textContent = `${netBalance < 0 ? "-" : ""}${money(Math.abs(netBalance))}`;
+    netEl.classList.remove("net-positive", "net-negative");
+    if (netBalance > 0) netEl.classList.add("net-positive");
+    else if (netBalance < 0) netEl.classList.add("net-negative");
+}
+
+// =========================================================
+// التحليلات: الرسم البياني الدائري للمصاريف
 // =========================================================
 
 function renderAnalytics() {
     const now = new Date();
-    const monthItems = getMonthExpenses(now.getFullYear(), now.getMonth());
+    const monthItems = getItemsForMonth(expenses, now.getFullYear(), now.getMonth());
     const donutWrap = $("donutChartWrap");
     const legendEl = $("chartLegend");
 
@@ -461,7 +527,6 @@ function renderAnalytics() {
     });
 
     const sortedCats = Object.entries(byCategory).sort((a, b) => b[1] - a[1]);
-
     const [topCatName, topCatAmt] = sortedCats[0];
     const topPct = Math.round((topCatAmt / total) * 100);
     $("topCategoryValue").textContent = `${getCategoryIcon(topCatName)} ${topCatName}`;
@@ -521,16 +586,16 @@ function renderAnalytics() {
 }
 
 // =========================================================
-// قائمة الأشهر + تصفية وترتيب المصاريف
+// قوائم الأشهر والفلترة (للمصاريف والمستلمات)
 // =========================================================
 
-function populateMonthFilter() {
-    const select = $("monthFilter");
+function populateMonthDropdown(selectId, list) {
+    const select = $(selectId);
     const current = select.value;
 
     const months = [
         ...new Set(
-            expenses.map((e) => {
+            list.map((e) => {
                 const d = parseDate(e.date);
                 return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
             })
@@ -604,22 +669,71 @@ function getFilteredExpenses() {
     }
 
     const sortMode = $("sortFilter").value;
-    if (sortMode === "oldest") {
-        list.sort((a, b) => parseDate(a.date) - parseDate(b.date));
-    } else if (sortMode === "highest") {
-        list.sort((a, b) => Number(b.amount) - Number(a.amount));
-    } else if (sortMode === "lowest") {
-        list.sort((a, b) => Number(a.amount) - Number(b.amount));
-    } else {
-        list.sort((a, b) => parseDate(b.date) - parseDate(a.date));
+    if (sortMode === "oldest") list.sort((a, b) => parseDate(a.date) - parseDate(b.date));
+    else if (sortMode === "highest") list.sort((a, b) => Number(b.amount) - Number(a.amount));
+    else if (sortMode === "lowest") list.sort((a, b) => Number(a.amount) - Number(b.amount));
+    else list.sort((a, b) => parseDate(b.date) - parseDate(a.date));
+
+    return list;
+}
+
+function getFilteredIncomes() {
+    const now = new Date();
+    let list = [...incomes];
+
+    if (incCustomRange) {
+        const from = incCustomRange.from ? new Date(`${incCustomRange.from}T00:00:00`) : null;
+        const to = incCustomRange.to ? new Date(`${incCustomRange.to}T23:59:59.999`) : null;
+        list = list.filter((e) => {
+            const date = parseDate(e.date);
+            return (!from || date >= from) && (!to || date <= to);
+        });
+    } else if (incActivePeriod === "today") {
+        list = list.filter((e) => dateKey(parseDate(e.date)) === dateKey(now));
+    } else if (incActivePeriod === "week") {
+        const start = startOfWeek(now);
+        list = list.filter((e) => parseDate(e.date) >= start && parseDate(e.date) <= now);
+    } else if (incActivePeriod === "month") {
+        list = list.filter((e) => {
+            const d = parseDate(e.date);
+            return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        });
     }
+
+    const month = $("incMonthFilter").value;
+    if (month !== "all") {
+        list = list.filter((e) => {
+            const d = parseDate(e.date);
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` === month;
+        });
+    }
+
+    const methodFilter = $("incMethodFilter").value;
+    if (methodFilter !== "all") {
+        list = list.filter((e) => (e.paymentMethod || "كاش") === methodFilter);
+    }
+
+    const search = $("incSearchInput").value.trim().toLowerCase();
+    if (search) {
+        list = list.filter((e) =>
+            `${e.reason || ""} ${e.paymentMethod || ""} ${e.note || ""}`
+                .toLowerCase()
+                .includes(search)
+        );
+    }
+
+    const sortMode = $("incSortFilter").value;
+    if (sortMode === "oldest") list.sort((a, b) => parseDate(a.date) - parseDate(b.date));
+    else if (sortMode === "highest") list.sort((a, b) => Number(b.amount) - Number(a.amount));
+    else if (sortMode === "lowest") list.sort((a, b) => Number(a.amount) - Number(b.amount));
+    else list.sort((a, b) => parseDate(b.date) - parseDate(a.date));
 
     return list;
 }
 
 function renderExpenses() {
     const list = getFilteredExpenses();
-    const total = list.reduce((s, e) => s + Number(e.amount), 0);
+    const total = sumAmounts(list);
 
     $("visibleCount").textContent = `${list.length.toLocaleString("en-US")} عملية`;
     $("filteredTotal").textContent = money(total);
@@ -633,9 +747,7 @@ function renderExpenses() {
 
     $("expenseList").innerHTML = list.map((item) => `
         <article class="expense-item">
-            <div class="category-icon">
-                ${getCategoryIcon(item.category)}
-            </div>
+            <div class="category-icon">${getCategoryIcon(item.category)}</div>
             <div class="expense-info">
                 <strong>${escapeHTML(item.reason)}</strong>
                 <small>
@@ -662,15 +774,61 @@ function renderExpenses() {
     $("emptyState").classList.toggle("show", list.length === 0);
 }
 
+function renderIncomes() {
+    const list = getFilteredIncomes();
+    const total = sumAmounts(list);
+
+    $("incVisibleCount").textContent = `${list.length.toLocaleString("en-US")} عملية`;
+    $("incFilteredTotal").textContent = money(total);
+    $("incFilteredTotalUsd").textContent = moneyUsd(total);
+
+    const incDeleteAllBtn = $("incDeleteAllBtn");
+    if (incDeleteAllBtn) {
+        incDeleteAllBtn.hidden = list.length === 0;
+        incDeleteAllBtn.textContent = `🗑️ حذف الكل (${list.length.toLocaleString("en-US")})`;
+    }
+
+    $("incomeList").innerHTML = list.map((item) => `
+        <article class="expense-item">
+            <div class="category-icon income-icon">💰</div>
+            <div class="expense-info">
+                <strong>${escapeHTML(item.reason || "مبلغ مستلم")}</strong>
+                <small>
+                    ${escapeHTML(formatDateTime(item.date))}
+                    <span class="payment-badge">${escapeHTML(item.paymentMethod || "كاش")}</span>
+                </small>
+                ${item.note ? `<small>${escapeHTML(item.note)}</small>` : ""}
+            </div>
+            <div class="expense-amount income-amount">
+                <div>+${money(item.amount)}</div>
+                ${
+                    item.originalCurrency === "USD" && item.originalAmount
+                        ? `<div class="expense-orig-usd">$${Number(item.originalAmount).toLocaleString("en-US")}</div>`
+                        : ""
+                }
+                <div class="item-actions">
+                    <button class="mini-action" data-inc-edit="${item.id}">تعديل</button>
+                    <button class="mini-action delete" data-inc-delete="${item.id}">حذف</button>
+                </div>
+            </div>
+        </article>
+    `).join("");
+
+    $("incEmptyState").classList.toggle("show", list.length === 0);
+}
+
 function renderAll() {
     renderDashboard();
+    renderIncomeDashboard();
     renderAnalytics();
-    populateMonthFilter();
+    populateMonthDropdown("monthFilter", expenses);
+    populateMonthDropdown("incMonthFilter", incomes);
     renderExpenses();
+    renderIncomes();
 }
 
 // =========================================================
-// العملة وتحويل الدولار في النموذج
+// العملة وتحويل الدولار (للمصاريف والمستلمات)
 // =========================================================
 
 function setFormCurrency(curr) {
@@ -678,7 +836,6 @@ function setFormCurrency(curr) {
     document.querySelectorAll(".currency-btn").forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.currency === curr);
     });
-
     $("amountCurrencyLabel").textContent = curr === "USD" ? "دولار $" : "د.ع";
     $("amount").placeholder = curr === "USD" ? "مثلاً 15" : "مثلاً 25000";
     updateConversionHint();
@@ -687,18 +844,37 @@ function setFormCurrency(curr) {
 function updateConversionHint() {
     const hintEl = $("conversionHint");
     const val = Number($("amount").value);
-
     if (activeCurrency === "USD" && val > 0) {
-        const iqd = Math.round(val * exchangeRate);
         hintEl.hidden = false;
-        hintEl.textContent = `سيتم حفظه بقيمة: ${money(iqd)} (بسعر صرف ${exchangeRate.toLocaleString("en-US")} د.ع)`;
+        hintEl.textContent = `سيتم حفظه بقيمة: ${money(Math.round(val * exchangeRate))} (بسعر صرف ${exchangeRate.toLocaleString("en-US")} د.ع)`;
+    } else {
+        hintEl.hidden = true;
+    }
+}
+
+function setIncFormCurrency(curr) {
+    incActiveCurrency = curr;
+    document.querySelectorAll(".inc-currency-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.incCurrency === curr);
+    });
+    $("incCurrencyLabel").textContent = curr === "USD" ? "دولار $" : "د.ع";
+    $("incAmount").placeholder = curr === "USD" ? "مثلاً 100" : "مثلاً 25000";
+    updateIncConversionHint();
+}
+
+function updateIncConversionHint() {
+    const hintEl = $("incConversionHint");
+    const val = Number($("incAmount").value);
+    if (incActiveCurrency === "USD" && val > 0) {
+        hintEl.hidden = false;
+        hintEl.textContent = `سيتم حفظه بقيمة: ${money(Math.round(val * exchangeRate))} (بسعر صرف ${exchangeRate.toLocaleString("en-US")} د.ع)`;
     } else {
         hintEl.hidden = true;
     }
 }
 
 // =========================================================
-// إضافة وتعديل وحذف المصاريف (فردي وجماعي) + التراجع
+// CRUD المصاريف
 // =========================================================
 
 function resetExpenseForm() {
@@ -713,7 +889,6 @@ function resetExpenseForm() {
 
 async function handleExpenseSubmit(event) {
     event.preventDefault();
-
     const rawAmount = Number($("amount").value);
     const reason = $("reason").value.trim();
     const date = $("expenseDate").value;
@@ -739,14 +914,11 @@ async function handleExpenseSubmit(event) {
         note: $("note").value.trim(),
         updatedAt: new Date().toISOString()
     };
-
-    if (id) {
-        record.id = Number(id);
-    }
+    if (id) record.id = Number(id);
 
     try {
-        await saveExpense(record);
-        expenses = await getAllExpenses();
+        await saveToStore(STORE_NAME, record);
+        expenses = await getAllFromStore(STORE_NAME);
         resetExpenseForm();
         renderAll();
         showToast(id ? "تم تعديل المصروف بنجاح." : "تم حفظ المصروف بنجاح.");
@@ -788,9 +960,9 @@ async function removeExpense(id) {
     if (!item) return;
 
     try {
-        lastDeletedExpenses = [{ ...item }];
-        await deleteExpense(id);
-        expenses = await getAllExpenses();
+        lastDeletedAction = { type: "expenses", items: [{ ...item }] };
+        await deleteFromStore(STORE_NAME, id);
+        expenses = await getAllFromStore(STORE_NAME);
         renderAll();
         showToast(`تم حذف "${item.reason}".`, "warning", true);
     } catch (error) {
@@ -803,17 +975,15 @@ async function removeAllFilteredExpenses() {
     const list = getFilteredExpenses();
     if (list.length === 0) return;
 
-    const scopeText = getReportFilterDescription();
     const confirmed = confirm(
-        `هل أنت متأكد من حذف ${list.length.toLocaleString("en-US")} عملية؟\nالنطاق المحدد: ${scopeText}`
+        `هل أنت متأكد من حذف ${list.length.toLocaleString("en-US")} عملية مصروف؟\nالنطاق المحدد: ${getReportFilterDescription()}`
     );
     if (!confirmed) return;
 
     try {
-        lastDeletedExpenses = list.map((item) => ({ ...item }));
-        const ids = list.map((item) => item.id);
-        await deleteMultipleExpenses(ids);
-        expenses = await getAllExpenses();
+        lastDeletedAction = { type: "expenses", items: list.map((item) => ({ ...item })) };
+        await deleteMultipleFromStore(STORE_NAME, list.map((item) => item.id));
+        expenses = await getAllFromStore(STORE_NAME);
         renderAll();
         showToast(`تم حذف ${list.length.toLocaleString("en-US")} عملية بنجاح.`, "warning", true);
     } catch (error) {
@@ -822,163 +992,210 @@ async function removeAllFilteredExpenses() {
     }
 }
 
-async function undoDelete() {
-    if (!lastDeletedExpenses || lastDeletedExpenses.length === 0) return;
-    const records = lastDeletedExpenses.map((item) => ({ ...item }));
-    lastDeletedExpenses = [];
+// =========================================================
+// CRUD المستلمات (السبب اختياري)
+// =========================================================
+
+function resetIncomeForm() {
+    $("incomeForm").reset();
+    $("incomeId").value = "";
+    $("incDate").value = localDateTimeValue();
+    $("incFormTitle").textContent = "تسجيل مبلغ مستلم";
+    $("saveIncomeBtn").textContent = "حفظ المستلم";
+    $("cancelIncEditBtn").hidden = true;
+    setIncFormCurrency("IQD");
+}
+
+async function handleIncomeSubmit(event) {
+    event.preventDefault();
+    const rawAmount = Number($("incAmount").value);
+    const reason = $("incReason").value.trim() || "مبلغ مستلم";
+    const date = $("incDate").value;
+
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0 || !date) {
+        showToast("يرجى إدخال مبلغ وتاريخ صحيح.", "warning");
+        return;
+    }
+
+    const finalIqdAmount = incActiveCurrency === "USD"
+        ? Math.round(rawAmount * exchangeRate)
+        : Math.round(rawAmount);
+
+    const id = $("incomeId").value;
+    const record = {
+        amount: finalIqdAmount,
+        originalCurrency: incActiveCurrency,
+        originalAmount: incActiveCurrency === "USD" ? rawAmount : null,
+        reason,
+        paymentMethod: $("incMethod").value || "كاش",
+        date: new Date(date).toISOString(),
+        note: $("incNote").value.trim(),
+        updatedAt: new Date().toISOString()
+    };
+    if (id) record.id = Number(id);
 
     try {
-        await saveMultipleExpenses(records);
-        expenses = await getAllExpenses();
+        await saveToStore(INCOME_STORE, record);
+        incomes = await getAllFromStore(INCOME_STORE);
+        resetIncomeForm();
+        renderAll();
+        showToast(id ? "تم تعديل المستلم بنجاح." : "تم حفظ المبلغ المستلم بنجاح.");
+    } catch (error) {
+        console.error(error);
+        showToast("حدث خطأ أثناء حفظ المستلم.", "error");
+    }
+}
+
+function startIncEdit(id) {
+    const item = incomes.find((e) => Number(e.id) === Number(id));
+    if (!item) return;
+
+    $("incomeId").value = item.id;
+    if (item.originalCurrency === "USD" && item.originalAmount) {
+        setIncFormCurrency("USD");
+        $("incAmount").value = item.originalAmount;
+    } else {
+        setIncFormCurrency("IQD");
+        $("incAmount").value = item.amount;
+    }
+    updateIncConversionHint();
+
+    $("incReason").value = item.reason === "مبلغ مستلم" ? "" : (item.reason || "");
+    $("incMethod").value = item.paymentMethod || "كاش";
+    $("incDate").value = localDateTimeValue(parseDate(item.date));
+    $("incNote").value = item.note || "";
+    $("incFormTitle").textContent = "تعديل المبلغ المستلم";
+    $("saveIncomeBtn").textContent = "حفظ التعديلات";
+    $("cancelIncEditBtn").hidden = false;
+
+    $("addIncomeSection").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("incAmount").focus();
+}
+
+async function removeIncome(id) {
+    const item = incomes.find((e) => Number(e.id) === Number(id));
+    if (!item) return;
+
+    try {
+        lastDeletedAction = { type: "incomes", items: [{ ...item }] };
+        await deleteFromStore(INCOME_STORE, id);
+        incomes = await getAllFromStore(INCOME_STORE);
+        renderAll();
+        showToast(`تم حذف "${item.reason || "مبلغ مستلم"}".`, "warning", true);
+    } catch (error) {
+        console.error(error);
+        showToast("حدث خطأ أثناء حذف المستلم.", "error");
+    }
+}
+
+async function removeAllFilteredIncomes() {
+    const list = getFilteredIncomes();
+    if (list.length === 0) return;
+
+    const confirmed = confirm(
+        `هل أنت متأكد من حذف ${list.length.toLocaleString("en-US")} عملية استلام؟\nالنطاق المحدد: ${getIncomeFilterDescription()}`
+    );
+    if (!confirmed) return;
+
+    try {
+        lastDeletedAction = { type: "incomes", items: list.map((item) => ({ ...item })) };
+        await deleteMultipleFromStore(INCOME_STORE, list.map((item) => item.id));
+        incomes = await getAllFromStore(INCOME_STORE);
+        renderAll();
+        showToast(`تم حذف ${list.length.toLocaleString("en-US")} عملية استلام بنجاح.`, "warning", true);
+    } catch (error) {
+        console.error(error);
+        showToast("حدث خطأ أثناء حذف المستلمات.", "error");
+    }
+}
+
+async function undoDelete() {
+    if (!lastDeletedAction || !lastDeletedAction.items.length) return;
+    const { type, items } = lastDeletedAction;
+    lastDeletedAction = null;
+
+    const targetStore = type === "incomes" ? INCOME_STORE : STORE_NAME;
+    try {
+        await saveMultipleToStore(targetStore, items);
+        if (type === "incomes") {
+            incomes = await getAllFromStore(INCOME_STORE);
+        } else {
+            expenses = await getAllFromStore(STORE_NAME);
+        }
         renderAll();
         showToast(
-            records.length === 1
-                ? "تم استرجاع المصروف بنجاح."
-                : `تم استرجاع ${records.length.toLocaleString("en-US")} عملية بنجاح.`
+            items.length === 1
+                ? "تم استرجاع العملية بنجاح."
+                : `تم استرجاع ${items.length.toLocaleString("en-US")} عملية بنجاح.`
         );
     } catch (error) {
         console.error(error);
-        showToast("تعذر استرجاع المصاريف.", "error");
+        showToast("تعذر استرجاع البيانات.", "error");
     }
 }
 
 // =========================================================
-// وصف الفلاتر وتصدير تقرير PDF فعلي للهاتف والكمبيوتر
+// وصف الفلاتر + تصدير PDF (للمصاريف وللمستلمات)
 // =========================================================
 
 function getReportFilterDescription() {
     const descriptions = [];
-
     if (customRange) {
-        if (customRange.from && customRange.to) {
-            descriptions.push(`من ${customRange.from} إلى ${customRange.to}`);
-        } else if (customRange.from) {
-            descriptions.push(`ابتداءً من ${customRange.from}`);
-        } else if (customRange.to) {
-            descriptions.push(`لغاية ${customRange.to}`);
-        }
+        if (customRange.from && customRange.to) descriptions.push(`من ${customRange.from} إلى ${customRange.to}`);
+        else if (customRange.from) descriptions.push(`ابتداءً من ${customRange.from}`);
+        else if (customRange.to) descriptions.push(`لغاية ${customRange.to}`);
     } else {
-        const periods = {
-            all: "جميع الفترات",
-            today: "مصاريف اليوم",
-            week: "مصاريف هذا الأسبوع",
-            month: "مصاريف هذا الشهر"
-        };
+        const periods = { all: "جميع الفترات", today: "مصاريف اليوم", week: "مصاريف هذا الأسبوع", month: "مصاريف هذا الشهر" };
         descriptions.push(periods[activePeriod] || "جميع الفترات");
     }
-
     const month = $("monthFilter").value;
     if (month !== "all") {
-        const [year, monthNumber] = month.split("-");
-        const monthName = new Intl.DateTimeFormat("ar-IQ", {
-            month: "long",
-            year: "numeric"
-        }).format(new Date(Number(year), Number(monthNumber) - 1, 1));
-        descriptions.push(`الشهر: ${monthName}`);
+        const [year, m] = month.split("-");
+        descriptions.push(`الشهر: ${new Intl.DateTimeFormat("ar-IQ", { month: "long", year: "numeric" }).format(new Date(Number(year), Number(m) - 1, 1))}`);
     }
-
     const cat = $("categoryFilter").value;
     if (cat !== "all") descriptions.push(`التصنيف: ${cat}`);
-
     const pay = $("paymentFilter").value;
     if (pay !== "all") descriptions.push(`الدفع: ${pay}`);
-
     const search = $("searchInput").value.trim();
     if (search) descriptions.push(`البحث: ${search}`);
-
     return descriptions.join(" — ");
 }
 
-async function exportPDF() {
-    const exportBtn = $("exportBtn");
-    const filteredExpenses = getFilteredExpenses();
-
-    if (filteredExpenses.length === 0) {
-        showToast("لا توجد مصاريف لتصديرها حسب الفلاتر الحالية.", "warning");
-        return;
+function getIncomeFilterDescription() {
+    const descriptions = [];
+    if (incCustomRange) {
+        if (incCustomRange.from && incCustomRange.to) descriptions.push(`من ${incCustomRange.from} إلى ${incCustomRange.to}`);
+        else if (incCustomRange.from) descriptions.push(`ابتداءً من ${incCustomRange.from}`);
+        else if (incCustomRange.to) descriptions.push(`لغاية ${incCustomRange.to}`);
+    } else {
+        const periods = { all: "جميع الفترات", today: "مستلمات اليوم", week: "مستلمات هذا الأسبوع", month: "مستلمات هذا الشهر" };
+        descriptions.push(periods[incActivePeriod] || "جميع الفترات");
     }
+    const month = $("incMonthFilter").value;
+    if (month !== "all") {
+        const [year, m] = month.split("-");
+        descriptions.push(`الشهر: ${new Intl.DateTimeFormat("ar-IQ", { month: "long", year: "numeric" }).format(new Date(Number(year), Number(m) - 1, 1))}`);
+    }
+    const method = $("incMethodFilter").value;
+    if (method !== "all") descriptions.push(`الاستلام: ${method}`);
+    const search = $("incSearchInput").value.trim();
+    if (search) descriptions.push(`البحث: ${search}`);
+    return descriptions.join(" — ");
+}
 
+async function generateAndSavePdf(containerHTML, fileName, shareTitle, shareText, btnEl) {
     if (typeof html2pdf === "undefined") {
         showToast("تعذر تحميل مكتبة PDF، تأكد من اتصالك بالإنترنت.", "error");
         return;
     }
 
-    const originalText = exportBtn.textContent;
-    exportBtn.disabled = true;
-    exportBtn.textContent = "جاري تجهيز ملف PDF...";
+    const originalText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = "جاري تجهيز ملف PDF...";
 
     let wrapper = null;
-
     try {
-        const total = filteredExpenses.reduce((sum, item) => sum + Number(item.amount), 0);
-        const average = total / filteredExpenses.length;
-        const now = new Date();
-
-        const reportDate = new Intl.DateTimeFormat("ar-IQ", {
-            dateStyle: "full",
-            timeStyle: "short"
-        }).format(now);
-
-        const filterDescription = getReportFilterDescription();
-
-        const catTotals = {};
-        filteredExpenses.forEach((item) => {
-            const c = item.category || "عام";
-            if (!catTotals[c]) catTotals[c] = { count: 0, amount: 0 };
-            catTotals[c].count += 1;
-            catTotals[c].amount += Number(item.amount) || 0;
-        });
-
-        const categorySummaryRows = Object.entries(catTotals)
-            .sort((a, b) => b[1].amount - a[1].amount)
-            .map(([cat, info], idx) => {
-                const pct = Math.round((info.amount / total) * 100);
-                const bg = idx % 2 === 1 ? "#f8fafd" : "#ffffff";
-                return `
-                    <tr style="background:${bg};">
-                        <td style="padding:7px 8px; border:1px solid #e2e8f0; font-weight:700; color:#0f172a;">${escapeHTML(cat)}</td>
-                        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:center; color:#475569;">${info.count}</td>
-                        <td style="padding:7px 8px; border:1px solid #e2e8f0; font-weight:700; color:#1768d0; direction:ltr; text-align:right;">${money(info.amount)}</td>
-                        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:center; color:#475569;">${pct}%</td>
-                    </tr>
-                `;
-            }).join("");
-
-        const rowsHTML = filteredExpenses.map((item, index) => {
-            const d = parseDate(item.date);
-            const dateText = new Intl.DateTimeFormat("ar-IQ", { dateStyle: "medium" }).format(d);
-            const timeText = new Intl.DateTimeFormat("ar-IQ", { timeStyle: "short" }).format(d);
-            const rowBg = index % 2 === 1 ? "#f8fafd" : "#ffffff";
-
-            return `
-                <tr style="background:${rowBg}; page-break-inside:avoid; break-inside:avoid;">
-                    <td style="padding:8px 5px; border:1px solid #e2e8f0; text-align:center; color:#64748b; font-weight:600;">
-                        ${index + 1}
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#0f172a;">
-                        ${escapeHTML(item.reason)}
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">
-                        ${escapeHTML(item.category || "عام")}
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">
-                        ${escapeHTML(item.paymentMethod || "كاش")}
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#1768d0; white-space:nowrap; direction:ltr; text-align:right;">
-                        ${money(item.amount)}
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">
-                        <div>${escapeHTML(dateText)}</div>
-                        <div style="font-size:9px; color:#64748b;">${escapeHTML(timeText)}</div>
-                    </td>
-                    <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#475569;">
-                        ${escapeHTML(item.note || "—")}
-                    </td>
-                </tr>
-            `;
-        }).join("");
-
-        // إبعاد العنصر خارج الشاشة تماماً حتى لا يظهر للمستخدم
         wrapper = document.createElement("div");
         wrapper.style.cssText = `
             position: fixed;
@@ -1002,87 +1219,7 @@ async function exportPDF() {
             text-align: right;
             line-height: 1.55;
         `;
-
-        container.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:14px; border-bottom:2px solid #1768d0;">
-                <div style="display:flex; align-items:center; gap:12px;">
-                    <div style="width:46px; height:46px; border-radius:12px; background:#1768d0; color:#ffffff; display:flex; align-items:center; justify-content:center; font-size:17px; font-weight:700;">
-                        د.ع
-                    </div>
-                    <div>
-                        <div style="font-size:20px; font-weight:700; color:#0f172a;">مصاريفي</div>
-                        <div style="font-size:11px; color:#64748b;">تقرير المصاريف الشخصية</div>
-                    </div>
-                </div>
-                <div style="text-align:left;">
-                    <div style="font-size:14px; font-weight:700; color:#1768d0;">تقرير مالي مفصل</div>
-                    <div style="font-size:10px; color:#64748b; margin-top:3px;">${escapeHTML(reportDate)}</div>
-                </div>
-            </div>
-
-            <div style="margin:12px 0 16px; padding:9px 12px; background:#f1f5f9; border-radius:10px; font-size:11px; color:#334155;">
-                <strong style="color:#0f172a;">نطاق التقرير:</strong> ${escapeHTML(filterDescription)}
-            </div>
-
-            <div style="display:flex; gap:10px; margin-bottom:18px;">
-                <div style="flex:1; padding:12px; border-radius:12px; background:#eaf2ff; border:1px solid #bfdbfe;">
-                    <div style="font-size:11px; color:#1e40af; font-weight:600;">إجمالي المصاريف</div>
-                    <div style="font-size:17px; font-weight:700; color:#1768d0; margin-top:4px;">${money(total)}</div>
-                    <div style="font-size:10px; color:#3b82f6; direction:ltr; text-align:right;">${moneyUsd(total)}</div>
-                </div>
-                <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
-                    <div style="font-size:11px; color:#475569; font-weight:600;">عدد العمليات</div>
-                    <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${filteredExpenses.length.toLocaleString("en-US")} عملية</div>
-                </div>
-                <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
-                    <div style="font-size:11px; color:#475569; font-weight:600;">متوسط العملية</div>
-                    <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${money(average)}</div>
-                </div>
-            </div>
-
-            <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">
-                ملخص المصاريف حسب التصنيف
-            </div>
-            <table style="width:100%; border-collapse:collapse; font-size:10.5px; margin-bottom:18px;">
-                <thead>
-                    <tr style="background:#334155; color:#ffffff;">
-                        <th style="padding:8px; border:1px solid #334155; text-align:right;">التصنيف</th>
-                        <th style="width:16%; padding:8px; border:1px solid #334155; text-align:center;">عدد العمليات</th>
-                        <th style="width:28%; padding:8px; border:1px solid #334155; text-align:right;">الإجمالي</th>
-                        <th style="width:14%; padding:8px; border:1px solid #334155; text-align:center;">النسبة</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${categorySummaryRows}
-                </tbody>
-            </table>
-
-            <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">
-                جدول تفاصيل العمليات
-            </div>
-            <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:10px;">
-                <thead>
-                    <tr style="background:#1768d0; color:#ffffff;">
-                        <th style="width:5%; padding:9px 4px; border:1px solid #1768d0; text-align:center;">#</th>
-                        <th style="width:20%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">سبب الصرف</th>
-                        <th style="width:14%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">التصنيف</th>
-                        <th style="width:12%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">الدفع</th>
-                        <th style="width:15%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">المبلغ</th>
-                        <th style="width:16%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">التاريخ</th>
-                        <th style="width:18%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">ملاحظات</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    ${rowsHTML}
-                </tbody>
-            </table>
-
-            <div style="display:flex; justify-content:space-between; margin-top:18px; padding-top:10px; border-top:1px solid #e2e8f0; font-size:10px; color:#64748b;">
-                <span>تم إنشاء التقرير بواسطة تطبيق <strong style="color:#1768d0;">مصاريفي</strong></span>
-                <span>سعر الصرف المعتمد: 1$ = ${exchangeRate.toLocaleString("en-US")} د.ع</span>
-            </div>
-        `;
-
+        container.innerHTML = containerHTML;
         wrapper.appendChild(container);
         document.body.appendChild(wrapper);
 
@@ -1091,24 +1228,12 @@ async function exportPDF() {
         }
         await new Promise((resolve) => setTimeout(resolve, 150));
 
-        const fileName = `تقرير-مصاريفي-${dateKey(now)}.pdf`;
-
         const options = {
             margin: [10, 8, 10, 8],
             filename: fileName,
             image: { type: "jpeg", quality: 0.98 },
-            html2canvas: {
-                scale: 2,
-                useCORS: true,
-                scrollX: 0,
-                scrollY: 0,
-                backgroundColor: "#ffffff"
-            },
-            jsPDF: {
-                unit: "mm",
-                format: "a4",
-                orientation: "portrait"
-            },
+            html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: "#ffffff" },
+            jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
             pagebreak: { mode: ["avoid-all", "css", "legacy"] }
         };
 
@@ -1116,15 +1241,10 @@ async function exportPDF() {
 
         const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
             (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
         const pdfFile = new File([pdfBlob], fileName, { type: "application/pdf" });
 
         if (isIOS && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
-            await navigator.share({
-                files: [pdfFile],
-                title: "تقرير مصاريفي",
-                text: `تقرير المصاريف (${filterDescription})`
-            });
+            await navigator.share({ files: [pdfFile], title: shareTitle, text: shareText });
             showToast("تم تجهيز ملف PDF بنجاح.");
         } else {
             const blobUrl = URL.createObjectURL(pdfBlob);
@@ -1138,18 +1258,248 @@ async function exportPDF() {
             showToast("تم تحميل تقرير PDF بنجاح.");
         }
     } catch (error) {
-        if (error && error.name === "AbortError") {
-            return;
-        }
+        if (error && error.name === "AbortError") return;
         console.error(error);
         showToast("حدث خطأ أثناء إنشاء ملف PDF.", "error");
     } finally {
-        if (wrapper && wrapper.parentNode) {
-            wrapper.parentNode.removeChild(wrapper);
-        }
-        exportBtn.disabled = false;
-        exportBtn.textContent = originalText;
+        if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+        btnEl.disabled = false;
+        btnEl.textContent = originalText;
     }
+}
+
+async function exportPDF() {
+    const filteredExpenses = getFilteredExpenses();
+    if (filteredExpenses.length === 0) {
+        showToast("لا توجد مصاريف لتصديرها حسب الفلاتر الحالية.", "warning");
+        return;
+    }
+
+    const total = sumAmounts(filteredExpenses);
+    const average = total / filteredExpenses.length;
+    const now = new Date();
+    const reportDate = new Intl.DateTimeFormat("ar-IQ", { dateStyle: "full", timeStyle: "short" }).format(now);
+    const filterDescription = getReportFilterDescription();
+
+    const catTotals = {};
+    filteredExpenses.forEach((item) => {
+        const c = item.category || "عام";
+        if (!catTotals[c]) catTotals[c] = { count: 0, amount: 0 };
+        catTotals[c].count += 1;
+        catTotals[c].amount += Number(item.amount) || 0;
+    });
+
+    const categorySummaryRows = Object.entries(catTotals)
+        .sort((a, b) => b[1].amount - a[1].amount)
+        .map(([cat, info], idx) => {
+            const pct = Math.round((info.amount / total) * 100);
+            const bg = idx % 2 === 1 ? "#f8fafd" : "#ffffff";
+            return `
+                <tr style="background:${bg};">
+                    <td style="padding:7px 8px; border:1px solid #e2e8f0; font-weight:700; color:#0f172a;">${escapeHTML(cat)}</td>
+                    <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:center; color:#475569;">${info.count}</td>
+                    <td style="padding:7px 8px; border:1px solid #e2e8f0; font-weight:700; color:#1768d0; direction:ltr; text-align:right;">${money(info.amount)}</td>
+                    <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:center; color:#475569;">${pct}%</td>
+                </tr>
+            `;
+        }).join("");
+
+    const rowsHTML = filteredExpenses.map((item, index) => {
+        const d = parseDate(item.date);
+        const dateText = new Intl.DateTimeFormat("ar-IQ", { dateStyle: "medium" }).format(d);
+        const timeText = new Intl.DateTimeFormat("ar-IQ", { timeStyle: "short" }).format(d);
+        const rowBg = index % 2 === 1 ? "#f8fafd" : "#ffffff";
+        return `
+            <tr style="background:${rowBg}; page-break-inside:avoid; break-inside:avoid;">
+                <td style="padding:8px 5px; border:1px solid #e2e8f0; text-align:center; color:#64748b; font-weight:600;">${index + 1}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#0f172a;">${escapeHTML(item.reason)}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">${escapeHTML(item.category || "عام")}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">${escapeHTML(item.paymentMethod || "كاش")}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#1768d0; white-space:nowrap; direction:ltr; text-align:right;">${money(item.amount)}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">
+                    <div>${escapeHTML(dateText)}</div>
+                    <div style="font-size:9px; color:#64748b;">${escapeHTML(timeText)}</div>
+                </td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#475569;">${escapeHTML(item.note || "—")}</td>
+            </tr>
+        `;
+    }).join("");
+
+    const html = `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:14px; border-bottom:2px solid #1768d0;">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="width:46px; height:46px; border-radius:12px; background:#1768d0; color:#ffffff; display:flex; align-items:center; justify-content:center; font-size:17px; font-weight:700;">د.ع</div>
+                <div>
+                    <div style="font-size:20px; font-weight:700; color:#0f172a;">مصاريفي</div>
+                    <div style="font-size:11px; color:#64748b;">تقرير المصاريف الشخصية</div>
+                </div>
+            </div>
+            <div style="text-align:left;">
+                <div style="font-size:14px; font-weight:700; color:#1768d0;">تقرير المصاريف</div>
+                <div style="font-size:10px; color:#64748b; margin-top:3px;">${escapeHTML(reportDate)}</div>
+            </div>
+        </div>
+
+        <div style="margin:12px 0 16px; padding:9px 12px; background:#f1f5f9; border-radius:10px; font-size:11px; color:#334155;">
+            <strong style="color:#0f172a;">نطاق التقرير:</strong> ${escapeHTML(filterDescription)}
+        </div>
+
+        <div style="display:flex; gap:10px; margin-bottom:18px;">
+            <div style="flex:1; padding:12px; border-radius:12px; background:#eaf2ff; border:1px solid #bfdbfe;">
+                <div style="font-size:11px; color:#1e40af; font-weight:600;">إجمالي المصاريف</div>
+                <div style="font-size:17px; font-weight:700; color:#1768d0; margin-top:4px;">${money(total)}</div>
+                <div style="font-size:10px; color:#3b82f6; direction:ltr; text-align:right;">${moneyUsd(total)}</div>
+            </div>
+            <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
+                <div style="font-size:11px; color:#475569; font-weight:600;">عدد العمليات</div>
+                <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${filteredExpenses.length.toLocaleString("en-US")} عملية</div>
+            </div>
+            <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
+                <div style="font-size:11px; color:#475569; font-weight:600;">متوسط العملية</div>
+                <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${money(average)}</div>
+            </div>
+        </div>
+
+        <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">ملخص المصاريف حسب التصنيف</div>
+        <table style="width:100%; border-collapse:collapse; font-size:10.5px; margin-bottom:18px;">
+            <thead>
+                <tr style="background:#334155; color:#ffffff;">
+                    <th style="padding:8px; border:1px solid #334155; text-align:right;">التصنيف</th>
+                    <th style="width:16%; padding:8px; border:1px solid #334155; text-align:center;">عدد العمليات</th>
+                    <th style="width:28%; padding:8px; border:1px solid #334155; text-align:right;">الإجمالي</th>
+                    <th style="width:14%; padding:8px; border:1px solid #334155; text-align:center;">النسبة</th>
+                </tr>
+            </thead>
+            <tbody>${categorySummaryRows}</tbody>
+        </table>
+
+        <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">جدول تفاصيل العمليات</div>
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:10px;">
+            <thead>
+                <tr style="background:#1768d0; color:#ffffff;">
+                    <th style="width:5%; padding:9px 4px; border:1px solid #1768d0; text-align:center;">#</th>
+                    <th style="width:20%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">سبب الصرف</th>
+                    <th style="width:14%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">التصنيف</th>
+                    <th style="width:12%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">الدفع</th>
+                    <th style="width:15%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">المبلغ</th>
+                    <th style="width:16%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">التاريخ</th>
+                    <th style="width:18%; padding:9px 6px; border:1px solid #1768d0; text-align:right;">ملاحظات</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHTML}</tbody>
+        </table>
+
+        <div style="display:flex; justify-content:space-between; margin-top:18px; padding-top:10px; border-top:1px solid #e2e8f0; font-size:10px; color:#64748b;">
+            <span>تم إنشاء التقرير بواسطة تطبيق <strong style="color:#1768d0;">مصاريفي</strong></span>
+            <span>سعر الصرف المعتمد: 1$ = ${exchangeRate.toLocaleString("en-US")} د.ع</span>
+        </div>
+    `;
+
+    await generateAndSavePdf(
+        html,
+        `تقرير-مصاريفي-${dateKey(now)}.pdf`,
+        "تقرير مصاريفي",
+        `تقرير المصاريف (${filterDescription})`,
+        $("exportBtn")
+    );
+}
+
+async function exportIncomesPDF() {
+    const filteredIncomes = getFilteredIncomes();
+    if (filteredIncomes.length === 0) {
+        showToast("لا توجد مستلمات لتصديرها حسب الفلاتر الحالية.", "warning");
+        return;
+    }
+
+    const total = sumAmounts(filteredIncomes);
+    const average = total / filteredIncomes.length;
+    const now = new Date();
+    const reportDate = new Intl.DateTimeFormat("ar-IQ", { dateStyle: "full", timeStyle: "short" }).format(now);
+    const filterDescription = getIncomeFilterDescription();
+
+    const rowsHTML = filteredIncomes.map((item, index) => {
+        const d = parseDate(item.date);
+        const dateText = new Intl.DateTimeFormat("ar-IQ", { dateStyle: "medium" }).format(d);
+        const timeText = new Intl.DateTimeFormat("ar-IQ", { timeStyle: "short" }).format(d);
+        const rowBg = index % 2 === 1 ? "#f6fdf9" : "#ffffff";
+        return `
+            <tr style="background:${rowBg}; page-break-inside:avoid; break-inside:avoid;">
+                <td style="padding:8px 5px; border:1px solid #e2e8f0; text-align:center; color:#64748b; font-weight:600;">${index + 1}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#0f172a;">${escapeHTML(item.reason || "مبلغ مستلم")}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">${escapeHTML(item.paymentMethod || "كاش")}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; font-weight:700; color:#0f7652; white-space:nowrap; direction:ltr; text-align:right;">+${money(item.amount)}</td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#334155;">
+                    <div>${escapeHTML(dateText)}</div>
+                    <div style="font-size:9px; color:#64748b;">${escapeHTML(timeText)}</div>
+                </td>
+                <td style="padding:8px 7px; border:1px solid #e2e8f0; color:#475569;">${escapeHTML(item.note || "—")}</td>
+            </tr>
+        `;
+    }).join("");
+
+    const html = `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:14px; border-bottom:2px solid #0f7652;">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="width:46px; height:46px; border-radius:12px; background:#0f7652; color:#ffffff; display:flex; align-items:center; justify-content:center; font-size:17px; font-weight:700;">د.ع</div>
+                <div>
+                    <div style="font-size:20px; font-weight:700; color:#0f172a;">مصاريفي</div>
+                    <div style="font-size:11px; color:#64748b;">تقرير المبالغ المستلمة (الواردات)</div>
+                </div>
+            </div>
+            <div style="text-align:left;">
+                <div style="font-size:14px; font-weight:700; color:#0f7652;">تقرير المستلمات</div>
+                <div style="font-size:10px; color:#64748b; margin-top:3px;">${escapeHTML(reportDate)}</div>
+            </div>
+        </div>
+
+        <div style="margin:12px 0 16px; padding:9px 12px; background:#f1f5f9; border-radius:10px; font-size:11px; color:#334155;">
+            <strong style="color:#0f172a;">نطاق التقرير:</strong> ${escapeHTML(filterDescription)}
+        </div>
+
+        <div style="display:flex; gap:10px; margin-bottom:18px;">
+            <div style="flex:1; padding:12px; border-radius:12px; background:#e8fbf2; border:1px solid #a7f3d0;">
+                <div style="font-size:11px; color:#065f46; font-weight:600;">إجمالي المستلمات</div>
+                <div style="font-size:17px; font-weight:700; color:#0f7652; margin-top:4px;">${money(total)}</div>
+                <div style="font-size:10px; color:#059669; direction:ltr; text-align:right;">${moneyUsd(total)}</div>
+            </div>
+            <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
+                <div style="font-size:11px; color:#475569; font-weight:600;">عدد العمليات</div>
+                <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${filteredIncomes.length.toLocaleString("en-US")} عملية</div>
+            </div>
+            <div style="flex:1; padding:12px; border-radius:12px; background:#f8fafc; border:1px solid #e2e8f0;">
+                <div style="font-size:11px; color:#475569; font-weight:600;">متوسط العملية</div>
+                <div style="font-size:17px; font-weight:700; color:#0f172a; margin-top:4px;">${money(average)}</div>
+            </div>
+        </div>
+
+        <div style="font-size:13px; font-weight:700; color:#0f172a; margin-bottom:8px;">جدول تفاصيل المبالغ المستلمة</div>
+        <table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:10.5px;">
+            <thead>
+                <tr style="background:#0f7652; color:#ffffff;">
+                    <th style="width:6%; padding:9px 4px; border:1px solid #0f7652; text-align:center;">#</th>
+                    <th style="width:24%; padding:9px 6px; border:1px solid #0f7652; text-align:right;">السبب / المصدر</th>
+                    <th style="width:14%; padding:9px 6px; border:1px solid #0f7652; text-align:right;">الاستلام</th>
+                    <th style="width:18%; padding:9px 6px; border:1px solid #0f7652; text-align:right;">المبلغ</th>
+                    <th style="width:18%; padding:9px 6px; border:1px solid #0f7652; text-align:right;">التاريخ والوقت</th>
+                    <th style="width:20%; padding:9px 6px; border:1px solid #0f7652; text-align:right;">ملاحظات</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHTML}</tbody>
+        </table>
+
+        <div style="display:flex; justify-content:space-between; margin-top:18px; padding-top:10px; border-top:1px solid #e2e8f0; font-size:10px; color:#64748b;">
+            <span>تم إنشاء التقرير بواسطة تطبيق <strong style="color:#0f7652;">مصاريفي</strong></span>
+            <span>سعر الصرف المعتمد: 1$ = ${exchangeRate.toLocaleString("en-US")} د.ع</span>
+        </div>
+    `;
+
+    await generateAndSavePdf(
+        html,
+        `تقرير-مستلماتي-${dateKey(now)}.pdf`,
+        "تقرير المستلمات",
+        `تقرير المبالغ المستلمة (${filterDescription})`,
+        $("incExportBtn")
+    );
 }
 
 // =========================================================
@@ -1157,17 +1507,23 @@ async function exportPDF() {
 // =========================================================
 
 function setupEvents() {
+    // التنقل بين الواجهتين
+    document.querySelectorAll(".view-tab").forEach((btn) => {
+        btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    // المظهر
     $("themeToggle").addEventListener("click", () => {
         const currentTheme = document.documentElement.dataset.theme;
         applyTheme(currentTheme === "dark" ? "light" : "dark");
     });
 
+    // إغلاق النوافذ
     document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-            $(btn.dataset.closeDialog)?.close();
-        });
+        btn.addEventListener("click", () => $(btn.dataset.closeDialog)?.close());
     });
 
+    // سعر الصرف
     $("openRateBtn").addEventListener("click", () => {
         $("exchangeRateInput").value = exchangeRate;
         $("rateDialog").showModal();
@@ -1184,16 +1540,24 @@ function setupEvents() {
         saveSettings({ exchangeRate });
         updateRateChip();
         updateConversionHint();
+        updateIncConversionHint();
         renderAll();
         $("rateDialog").close();
         showToast("تم تحديث سعر صرف الدولار.");
     });
 
+    // تبديل العملة (المصاريف + المستلمات)
     document.querySelectorAll(".currency-btn").forEach((btn) => {
         btn.addEventListener("click", () => setFormCurrency(btn.dataset.currency));
     });
     $("amount").addEventListener("input", updateConversionHint);
 
+    document.querySelectorAll(".inc-currency-btn").forEach((btn) => {
+        btn.addEventListener("click", () => setIncFormCurrency(btn.dataset.incCurrency));
+    });
+    $("incAmount").addEventListener("input", updateIncConversionHint);
+
+    // التصنيفات المخصصة
     $("openCategoriesBtn").addEventListener("click", () => {
         renderCustomCategoriesList();
         $("categoriesDialog").showModal();
@@ -1227,6 +1591,7 @@ function setupEvents() {
         showToast(`تم حذف تصنيف "${name}".`);
     });
 
+    // القوالب السريعة
     $("openTemplateDialogBtn").addEventListener("click", () => {
         $("templateForm").reset();
         $("templateDialog").showModal();
@@ -1255,7 +1620,6 @@ function setupEvents() {
     $("templatesList").addEventListener("click", (e) => {
         const useBtn = e.target.closest("[data-use-tpl]");
         const delBtn = e.target.closest("[data-del-tpl]");
-
         if (useBtn) applyTemplate(useBtn.dataset.useTpl);
         if (delBtn) {
             const id = delBtn.dataset.delTpl;
@@ -1265,10 +1629,10 @@ function setupEvents() {
         }
     });
 
+    // أحداث المصاريف
     $("expenseForm").addEventListener("submit", handleExpenseSubmit);
     $("cancelEditBtn").addEventListener("click", resetExpenseForm);
     $("exportBtn")?.addEventListener("click", exportPDF);
-    $("toastUndoBtn")?.addEventListener("click", undoDelete);
     $("deleteAllBtn")?.addEventListener("click", removeAllFilteredExpenses);
 
     $("expenseList").addEventListener("click", (e) => {
@@ -1280,9 +1644,7 @@ function setupEvents() {
 
     document.querySelectorAll(".filter-tab").forEach((button) => {
         button.addEventListener("click", () => {
-            document.querySelectorAll(".filter-tab").forEach((b) =>
-                b.classList.remove("active")
-            );
+            document.querySelectorAll(".filter-tab").forEach((b) => b.classList.remove("active"));
             button.classList.add("active");
             activePeriod = button.dataset.period;
             customRange = null;
@@ -1306,9 +1668,7 @@ function setupEvents() {
             return;
         }
         customRange = from || to ? { from, to } : null;
-        document.querySelectorAll(".filter-tab").forEach((b) =>
-            b.classList.remove("active")
-        );
+        document.querySelectorAll(".filter-tab").forEach((b) => b.classList.remove("active"));
         renderExpenses();
     });
 
@@ -1322,6 +1682,62 @@ function setupEvents() {
         });
         renderExpenses();
     });
+
+    // أحداث المستلمات
+    $("incomeForm").addEventListener("submit", handleIncomeSubmit);
+    $("cancelIncEditBtn").addEventListener("click", resetIncomeForm);
+    $("incExportBtn")?.addEventListener("click", exportIncomesPDF);
+    $("incDeleteAllBtn")?.addEventListener("click", removeAllFilteredIncomes);
+
+    $("incomeList").addEventListener("click", (e) => {
+        const edit = e.target.closest("[data-inc-edit]");
+        const del = e.target.closest("[data-inc-delete]");
+        if (edit) startIncEdit(edit.dataset.incEdit);
+        if (del) removeIncome(del.dataset.incDelete);
+    });
+
+    document.querySelectorAll(".inc-filter-tab").forEach((button) => {
+        button.addEventListener("click", () => {
+            document.querySelectorAll(".inc-filter-tab").forEach((b) => b.classList.remove("active"));
+            button.classList.add("active");
+            incActivePeriod = button.dataset.incPeriod;
+            incCustomRange = null;
+            $("incFromDate").value = "";
+            $("incToDate").value = "";
+            renderIncomes();
+        });
+    });
+
+    $("incSearchInput").addEventListener("input", renderIncomes);
+    $("incMonthFilter").addEventListener("change", renderIncomes);
+    $("incMethodFilter").addEventListener("change", renderIncomes);
+    $("incSortFilter").addEventListener("change", renderIncomes);
+
+    $("incApplyRangeBtn").addEventListener("click", () => {
+        const from = $("incFromDate").value;
+        const to = $("incToDate").value;
+        if (from && to && from > to) {
+            showToast("تاريخ البداية يجب أن يسبق تاريخ النهاية.", "warning");
+            return;
+        }
+        incCustomRange = from || to ? { from, to } : null;
+        document.querySelectorAll(".inc-filter-tab").forEach((b) => b.classList.remove("active"));
+        renderIncomes();
+    });
+
+    $("incClearRangeBtn").addEventListener("click", () => {
+        $("incFromDate").value = "";
+        $("incToDate").value = "";
+        incCustomRange = null;
+        incActivePeriod = "all";
+        document.querySelectorAll(".inc-filter-tab").forEach((b) => {
+            b.classList.toggle("active", b.dataset.incPeriod === "all");
+        });
+        renderIncomes();
+    });
+
+    // زر التراجع عن الحذف (يعمل للمصاريف والمستلمات)
+    $("toastUndoBtn")?.addEventListener("click", undoDelete);
 }
 
 // =========================================================
@@ -1334,11 +1750,15 @@ async function init() {
     populateCategorySelects();
     renderTemplates();
     $("expenseDate").value = localDateTimeValue();
+    $("incDate").value = localDateTimeValue();
     setupEvents();
 
     try {
         db = await openDatabase();
-        expenses = await getAllExpenses();
+        [expenses, incomes] = await Promise.all([
+            getAllFromStore(STORE_NAME),
+            getAllFromStore(INCOME_STORE)
+        ]);
         renderAll();
     } catch (error) {
         console.error(error);

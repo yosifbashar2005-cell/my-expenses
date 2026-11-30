@@ -33,8 +33,10 @@
   --primary-glow: rgba(107, 166, 255, 0.35);
 
   --green: #3dd598;
+  --green-strong: #17b377;
+  --green-deep: #0f8a5b;
   --green-soft: rgba(61, 213, 152, 0.14);
-  --green-glow: rgba(61, 213, 152, 0.4);
+  --green-glow: rgba(61, 213, 152, 0.35);
 
   --red: #ff7a85;
   --red-soft: rgba(255, 122, 133, 0.14);
@@ -92,8 +94,10 @@
   --primary-glow: rgba(40, 123, 230, 0.22);
 
   --green: #159d70;
+  --green-strong: #10845d;
+  --green-deep: #0b6647;
   --green-soft: rgba(21, 157, 112, 0.12);
-  --green-glow: rgba(21, 157, 112, 0.28);
+  --green-glow: rgba(21, 157, 112, 0.25);
 
   --red: #db4d5b;
   --red-soft: rgba(219, 77, 91, 0.12);
@@ -217,7 +221,7 @@ footer {
   position: sticky;
   top: 8px;
   z-index: 50;
-  margin-bottom: 30px;
+  margin-bottom: 14px;
   padding: 10px 14px;
   background: var(--surface-glass);
   backdrop-filter: blur(16px) saturate(160%);
@@ -318,6 +322,53 @@ footer {
 }
 
 /* =========================================================
+   ✨ View Switcher (التنقل بين المصاريف والمستلمات)
+   ========================================================= */
+.view-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 6px;
+  margin-bottom: 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.view-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: all var(--dur) var(--ease);
+}
+
+.view-tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.view-tab.active[data-view="expenses"] {
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #ffffff;
+  box-shadow: 0 6px 16px var(--primary-glow);
+}
+
+.view-tab.active[data-view="incomes"] {
+  background: linear-gradient(135deg, var(--green), var(--green-strong));
+  color: #ffffff;
+  box-shadow: 0 6px 16px var(--green-glow);
+}
+
+/* =========================================================
    ✨ Welcome Row
    ========================================================= */
 .welcome-row {
@@ -340,6 +391,10 @@ footer {
   font-weight: 700;
 }
 
+.income-eyebrow {
+  color: var(--green) !important;
+}
+
 .muted {
   color: var(--muted);
 }
@@ -356,7 +411,7 @@ footer {
 }
 
 /* =========================================================
-   ✨ Stats Grid + Compare Badge
+   ✨ Stats Grid + Compare Badge + Income Primary Card
    ========================================================= */
 .stats-grid {
   display: grid;
@@ -400,6 +455,15 @@ footer {
   box-shadow: 0 12px 28px rgba(27, 79, 145, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
+.stat-income-primary {
+  background:
+    radial-gradient(circle at 100% 0%, rgba(61, 213, 152, 0.26), transparent 55%),
+    linear-gradient(135deg, #0f7652, #0b4634);
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 12px 28px rgba(15, 118, 82, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
 .stat-label,
 .stat-foot {
   font-size: 11px;
@@ -410,6 +474,15 @@ footer {
 .stat-primary .stat-label,
 .stat-primary .stat-foot {
   color: #cfe0ff;
+}
+
+.stat-income-primary .stat-label,
+.stat-income-primary .stat-foot {
+  color: #c2f5df;
+}
+
+.stat-income-primary .stat-usd {
+  color: #9bf2cd;
 }
 
 .stat-card strong {
@@ -461,6 +534,14 @@ footer {
 .compare-badge.same {
   background: rgba(255, 255, 255, 0.14);
   color: #e2ecff;
+}
+
+.net-positive {
+  color: var(--green);
+}
+
+.net-negative {
+  color: var(--red);
 }
 
 /* =========================================================
@@ -715,6 +796,11 @@ footer {
   transition: transform var(--dur) var(--ease-bounce), background var(--dur) var(--ease);
 }
 
+.income-badge {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
 .label-row {
   display: flex;
   align-items: center;
@@ -750,7 +836,8 @@ footer {
   gap: 2px;
 }
 
-.currency-btn {
+.currency-btn,
+.inc-currency-btn {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -763,6 +850,11 @@ footer {
 
 .currency-btn.active {
   background: var(--primary-strong);
+  color: #ffffff;
+}
+
+.inc-currency-btn.active {
+  background: var(--green-strong);
   color: #ffffff;
 }
 
@@ -891,6 +983,16 @@ textarea {
   box-shadow: 0 12px 24px var(--primary-glow);
 }
 
+.primary-button.income-submit-btn {
+  background: linear-gradient(180deg, var(--green), var(--green-strong));
+  box-shadow: 0 8px 18px var(--green-glow), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.primary-button.income-submit-btn:hover {
+  background: linear-gradient(180deg, var(--green-strong), var(--green-deep));
+  box-shadow: 0 12px 24px var(--green-glow);
+}
+
 .primary-button:disabled {
   opacity: 0.65;
   cursor: wait;
@@ -951,7 +1053,8 @@ textarea {
   padding-bottom: 3px;
 }
 
-.filter-tab {
+.filter-tab,
+.inc-filter-tab {
   white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
@@ -970,6 +1073,13 @@ textarea {
   box-shadow: 0 4px 10px var(--primary-glow);
 }
 
+.inc-filter-tab.active {
+  background: linear-gradient(180deg, var(--green), var(--green-strong));
+  color: #ffffff;
+  border-color: var(--green-strong);
+  box-shadow: 0 4px 10px var(--green-glow);
+}
+
 .filter-extra {
   display: grid;
   grid-template-columns: 1.3fr 1fr;
@@ -982,6 +1092,10 @@ textarea {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-top: 8px;
+}
+
+.inc-filter-advanced {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .filter-extra input,
@@ -1013,7 +1127,7 @@ textarea {
 }
 
 /* =========================================================
-   ✨ History + Expense List + Delete All Button
+   ✨ History + Expense & Income List + Delete All Button
    ========================================================= */
 .history-summary {
   margin: 16px 0 10px;
@@ -1113,6 +1227,11 @@ textarea {
   font-size: 19px;
 }
 
+.category-icon.income-icon {
+  background: var(--green-soft);
+  border-color: rgba(61, 213, 152, 0.25);
+}
+
 .expense-info {
   min-width: 0;
 }
@@ -1152,6 +1271,10 @@ textarea {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   direction: ltr;
+}
+
+.expense-amount.income-amount {
+  color: var(--green);
 }
 
 .expense-orig-usd {
@@ -1385,7 +1508,8 @@ footer {
   .insights-strip {
     grid-template-columns: 1fr;
   }
-  .filter-advanced {
+  .filter-advanced,
+  .inc-filter-advanced {
     grid-template-columns: 1fr;
   }
 }

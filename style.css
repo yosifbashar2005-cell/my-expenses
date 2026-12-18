@@ -1418,10 +1418,16 @@ dialog.modal::backdrop {
   color: var(--muted);
 }
 
-.backup-actions .primary-button {
-  flex: 0 1 auto;
+.backup-actions .primary-button,
+.backup-actions .secondary-button {
+  flex: 1 1 190px;
   min-width: 190px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
 }
+
 
 footer {
   color: var(--muted);
@@ -1533,7 +1539,9 @@ footer {
     padding: 6px 8px;
     font-size: 10px;
   }
-  .backup-actions .primary-button {
+    .backup-actions .primary-button,
+  .backup-actions .secondary-button {
     width: 100%;
   }
+
 }

@@ -11,19 +11,17 @@ let expenses = [];
 let incomes = [];
 let activeView = "expenses";
 
-// حالة فلاتر المصاريف
 let activePeriod = "all";
 let customRange = null;
 let activeCurrency = "IQD";
 
-// حالة فلاتر المستلمات
 let incActivePeriod = "all";
 let incCustomRange = null;
 let incActiveCurrency = "IQD";
 
 let exchangeRate = 1500;
 let toastTimer;
-let lastDeletedAction = null; // { type: "expenses" | "incomes", items: [] }
+let lastDeletedAction = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -75,10 +73,6 @@ const startOfWeek = (d) => {
     x.setDate(x.getDate() - ((day + 1) % 7));
     return x;
 };
-
-// =========================================================
-// قاعدة البيانات المحلية (IndexedDB) — مصاريف + مستلمات
-// =========================================================
 
 function openDatabase() {
     return new Promise((resolve, reject) => {
@@ -149,9 +143,13 @@ function deleteMultipleFromStore(storeName, ids) {
     });
 }
 
-// =========================================================
-// الإعدادات والتصنيفات المخصصة والقوالب
-// =========================================================
+function clearStore(storeName) {
+    return new Promise((resolve, reject) => {
+        const request = db.transaction(storeName, "readwrite").objectStore(storeName).clear();
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
+    });
+}
 
 function getSettings() {
     try {
@@ -199,10 +197,6 @@ function saveTemplates(list) {
     localStorage.setItem(TEMPLATES_KEY, JSON.stringify(list));
 }
 
-// =========================================================
-// التبديل بين واجهة المصاريف وواجهة المستلمات
-// =========================================================
-
 function switchView(view) {
     activeView = view === "incomes" ? "incomes" : "expenses";
 
@@ -224,10 +218,6 @@ function switchView(view) {
         $("expenseDate").value = localDateTimeValue();
     }
 }
-
-// =========================================================
-// الرسائل والتنبيهات + زر التراجع (Undo)
-// =========================================================
 
 function showToast(message, type = "success", allowUndo = false) {
     const toast = $("toast");
@@ -251,10 +241,6 @@ function showToast(message, type = "success", allowUndo = false) {
     }, allowUndo ? 6000 : 2800);
 }
 
-// =========================================================
-// تنسيق التواريخ والنصوص
-// =========================================================
-
 function formatDateTime(value) {
     return new Intl.DateTimeFormat("ar-IQ", {
         dateStyle: "medium",
@@ -271,10 +257,6 @@ function escapeHTML(value) {
         "'": "&#39;"
     }[c]));
 }
-
-// =========================================================
-// المظهر وسعر الصرف والتاريخ
-// =========================================================
 
 function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
@@ -310,10 +292,6 @@ function initDateLabels() {
         year: "numeric"
     }).format(now);
 }
-
-// =========================================================
-// التصنيفات المخصصة والقوالب السريعة
-// =========================================================
 
 function populateCategorySelects() {
     const allCats = getAllCategories();
@@ -400,10 +378,6 @@ async function applyTemplate(id) {
     }
 }
 
-// =========================================================
-// دوال مساعدة للإحصائيات
-// =========================================================
-
 function getItemsForMonth(list, year, month) {
     return list.filter((e) => {
         const d = parseDate(e.date);
@@ -414,10 +388,6 @@ function getItemsForMonth(list, year, month) {
 function sumAmounts(list) {
     return list.reduce((total, item) => total + Number(item.amount || 0), 0);
 }
-
-// =========================================================
-// لوحة التحكم: المصاريف
-// =========================================================
 
 function renderDashboard() {
     const now = new Date();
@@ -463,10 +433,6 @@ function renderDashboard() {
     }
 }
 
-// =========================================================
-// لوحة التحكم: المستلمات + صافي الرصيد
-// =========================================================
-
 function renderIncomeDashboard() {
     const now = new Date();
     const incMonthItems = getItemsForMonth(incomes, now.getFullYear(), now.getMonth());
@@ -492,10 +458,6 @@ function renderIncomeDashboard() {
     if (netBalance > 0) netEl.classList.add("net-positive");
     else if (netBalance < 0) netEl.classList.add("net-negative");
 }
-
-// =========================================================
-// التحليلات: الرسم البياني الدائري للمصاريف
-// =========================================================
 
 function renderAnalytics() {
     const now = new Date();
@@ -584,10 +546,6 @@ function renderAnalytics() {
         `;
     }).join("");
 }
-
-// =========================================================
-// قوائم الأشهر والفلترة (للمصاريف والمستلمات)
-// =========================================================
 
 function populateMonthDropdown(selectId, list) {
     const select = $(selectId);
@@ -827,10 +785,6 @@ function renderAll() {
     renderIncomes();
 }
 
-// =========================================================
-// العملة وتحويل الدولار (للمصاريف والمستلمات)
-// =========================================================
-
 function setFormCurrency(curr) {
     activeCurrency = curr;
     document.querySelectorAll(".currency-btn").forEach((btn) => {
@@ -872,10 +826,6 @@ function updateIncConversionHint() {
         hintEl.hidden = true;
     }
 }
-
-// =========================================================
-// CRUD المصاريف
-// =========================================================
 
 function resetExpenseForm() {
     $("expenseForm").reset();
@@ -991,10 +941,6 @@ async function removeAllFilteredExpenses() {
         showToast("حدث خطأ أثناء حذف المصاريف.", "error");
     }
 }
-
-// =========================================================
-// CRUD المستلمات (السبب اختياري)
-// =========================================================
 
 function resetIncomeForm() {
     $("incomeForm").reset();
@@ -1134,9 +1080,166 @@ async function undoDelete() {
     }
 }
 
-// =========================================================
-// وصف الفلاتر + تصدير PDF (للمصاريف وللمستلمات)
-// =========================================================
+function sanitizeBackupRecords(list, isIncome) {
+    if (!Array.isArray(list)) return [];
+    return list
+        .filter((item) => item && Number.isFinite(Number(item.amount)) && Number(item.amount) > 0 && item.date)
+        .map((item) => {
+            const parsedDate = parseDate(item.date);
+            const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date().toISOString() : parsedDate.toISOString();
+            const record = {
+                amount: Math.round(Number(item.amount)),
+                originalCurrency: item.originalCurrency === "USD" ? "USD" : "IQD",
+                originalAmount: item.originalCurrency === "USD" && item.originalAmount ? Number(item.originalAmount) : null,
+                reason: String(item.reason || (isIncome ? "مبلغ مستلم" : "مصروف")).trim() || (isIncome ? "مبلغ مستلم" : "مصروف"),
+                paymentMethod: String(item.paymentMethod || "كاش"),
+                date: safeDate,
+                note: String(item.note || ""),
+                updatedAt: item.updatedAt || new Date().toISOString()
+            };
+            if (!isIncome) {
+                record.category = String(item.category || "عام");
+            }
+            return record;
+        });
+}
+
+async function exportBackupData() {
+    try {
+        const [allExpenses, allIncomes] = await Promise.all([
+            getAllFromStore(STORE_NAME),
+            getAllFromStore(INCOME_STORE)
+        ]);
+
+        const payload = {
+            app: "MyExpenses",
+            version: DB_VERSION,
+            exportedAt: new Date().toISOString(),
+            settings: getSettings(),
+            customCategories: getCustomCategories(),
+            templates: getTemplates(),
+            expenses: allExpenses,
+            incomes: allIncomes
+        };
+
+        const fileName = `masarifi-backup-${dateKey(new Date())}.json`;
+        const jsonString = JSON.stringify(payload, null, 2);
+        const blob = new Blob([jsonString], { type: "application/json;charset=utf-8" });
+
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+            (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const backupFile = new File([blob], fileName, { type: "application/json" });
+
+        if (isIOS && navigator.canShare && navigator.canShare({ files: [backupFile] })) {
+            await navigator.share({
+                files: [backupFile],
+                title: "نسخة احتياطية — مصاريفي",
+                text: `نسخة احتياطية كاملة (${allExpenses.length} مصروف و ${allIncomes.length} مستلم)`
+            });
+            showToast("تم تجهيز ملف النسخة الاحتياطية بنجاح.");
+        } else {
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            showToast(`تم تصدير النسخة الاحتياطية (${allExpenses.length} مصروف و ${allIncomes.length} مستلم).`);
+        }
+    } catch (error) {
+        if (error && error.name === "AbortError") return;
+        console.error(error);
+        showToast("حدث خطأ أثناء تصدير النسخة الاحتياطية.", "error");
+    }
+}
+
+async function importBackupData(file) {
+    if (!file) return;
+
+    try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+
+        if (!data || (!Array.isArray(data.expenses) && !Array.isArray(data.incomes))) {
+            showToast("ملف النسخة الاحتياطية غير صالح.", "error");
+            return;
+        }
+
+        const importedExpenses = sanitizeBackupRecords(data.expenses, false);
+        const importedIncomes = sanitizeBackupRecords(data.incomes, true);
+
+        const replaceAll = confirm(
+            `تم العثور على ${importedExpenses.length.toLocaleString("en-US")} مصروف و ${importedIncomes.length.toLocaleString("en-US")} مستلم.\n\n` +
+            `اضغط "موافق" لاستبدال بيانات هذا الجهاز بالكامل بالنسخة المستوردة (مناسب للهاتف الجديد)،\n` +
+            `أو اضغط "إلغاء" لدمجها مع البيانات الحالية.`
+        );
+
+        if (replaceAll) {
+            await clearStore(STORE_NAME);
+            await clearStore(INCOME_STORE);
+        }
+
+        if (importedExpenses.length > 0) {
+            await saveMultipleToStore(STORE_NAME, importedExpenses);
+        }
+        if (importedIncomes.length > 0) {
+            await saveMultipleToStore(INCOME_STORE, importedIncomes);
+        }
+
+        if (data.settings && typeof data.settings === "object") {
+            const nextSettings = replaceAll
+                ? { ...data.settings }
+                : { ...getSettings(), ...data.settings };
+            delete nextSettings.budget;
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(nextSettings));
+        }
+
+        if (data.customCategories && typeof data.customCategories === "object") {
+            saveCustomCategories(
+                replaceAll
+                    ? data.customCategories
+                    : { ...getCustomCategories(), ...data.customCategories }
+            );
+        }
+
+        if (Array.isArray(data.templates)) {
+            if (replaceAll) {
+                saveTemplates(data.templates);
+            } else {
+                const existingIds = new Set(getTemplates().map((t) => String(t.id)));
+                const merged = [
+                    ...getTemplates(),
+                    ...data.templates.filter((t) => !existingIds.has(String(t.id)))
+                ];
+                saveTemplates(merged);
+            }
+        }
+
+        [expenses, incomes] = await Promise.all([
+            getAllFromStore(STORE_NAME),
+            getAllFromStore(INCOME_STORE)
+        ]);
+
+        initThemeAndRate();
+        populateCategorySelects();
+        renderTemplates();
+        renderAll();
+
+        showToast(
+            replaceAll
+                ? `تمت استعادة النسخة بنجاح (${importedExpenses.length} مصروف و ${importedIncomes.length} مستلم).`
+                : `تم دمج البيانات بنجاح (${importedExpenses.length} مصروف و ${importedIncomes.length} مستلم).`
+        );
+    } catch (error) {
+        console.error(error);
+        showToast("تعذر قراءة أو استيراد ملف النسخة الاحتياطية.", "error");
+    } finally {
+        const input = $("importBackupFile");
+        if (input) input.value = "";
+    }
+}
 
 function getReportFilterDescription() {
     const descriptions = [];
@@ -1502,28 +1605,20 @@ async function exportIncomesPDF() {
     );
 }
 
-// =========================================================
-// إعداد الأحداث
-// =========================================================
-
 function setupEvents() {
-    // التنقل بين الواجهتين
     document.querySelectorAll(".view-tab").forEach((btn) => {
         btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
 
-    // المظهر
     $("themeToggle").addEventListener("click", () => {
         const currentTheme = document.documentElement.dataset.theme;
         applyTheme(currentTheme === "dark" ? "light" : "dark");
     });
 
-    // إغلاق النوافذ
     document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
         btn.addEventListener("click", () => $(btn.dataset.closeDialog)?.close());
     });
 
-    // سعر الصرف
     $("openRateBtn").addEventListener("click", () => {
         $("exchangeRateInput").value = exchangeRate;
         $("rateDialog").showModal();
@@ -1546,7 +1641,6 @@ function setupEvents() {
         showToast("تم تحديث سعر صرف الدولار.");
     });
 
-    // تبديل العملة (المصاريف + المستلمات)
     document.querySelectorAll(".currency-btn").forEach((btn) => {
         btn.addEventListener("click", () => setFormCurrency(btn.dataset.currency));
     });
@@ -1557,7 +1651,6 @@ function setupEvents() {
     });
     $("incAmount").addEventListener("input", updateIncConversionHint);
 
-    // التصنيفات المخصصة
     $("openCategoriesBtn").addEventListener("click", () => {
         renderCustomCategoriesList();
         $("categoriesDialog").showModal();
@@ -1591,7 +1684,6 @@ function setupEvents() {
         showToast(`تم حذف تصنيف "${name}".`);
     });
 
-    // القوالب السريعة
     $("openTemplateDialogBtn").addEventListener("click", () => {
         $("templateForm").reset();
         $("templateDialog").showModal();
@@ -1629,11 +1721,14 @@ function setupEvents() {
         }
     });
 
-    // أحداث المصاريف
     $("expenseForm").addEventListener("submit", handleExpenseSubmit);
     $("cancelEditBtn").addEventListener("click", resetExpenseForm);
     $("exportBtn")?.addEventListener("click", exportPDF);
     $("deleteAllBtn")?.addEventListener("click", removeAllFilteredExpenses);
+
+    $("exportBackupBtn")?.addEventListener("click", exportBackupData);
+    $("importBackupBtn")?.addEventListener("click", () => $("importBackupFile")?.click());
+    $("importBackupFile")?.addEventListener("change", (e) => importBackupData(e.target.files[0]));
 
     $("expenseList").addEventListener("click", (e) => {
         const edit = e.target.closest("[data-edit]");
@@ -1683,7 +1778,6 @@ function setupEvents() {
         renderExpenses();
     });
 
-    // أحداث المستلمات
     $("incomeForm").addEventListener("submit", handleIncomeSubmit);
     $("cancelIncEditBtn").addEventListener("click", resetIncomeForm);
     $("incExportBtn")?.addEventListener("click", exportIncomesPDF);
@@ -1736,13 +1830,8 @@ function setupEvents() {
         renderIncomes();
     });
 
-    // زر التراجع عن الحذف (يعمل للمصاريف والمستلمات)
     $("toastUndoBtn")?.addEventListener("click", undoDelete);
 }
-
-// =========================================================
-// تشغيل التطبيق
-// =========================================================
 
 async function init() {
     initThemeAndRate();

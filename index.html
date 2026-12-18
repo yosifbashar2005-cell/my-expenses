@@ -294,6 +294,31 @@
             </button>
           </div>
         </section>
+
+        <!-- النسخ الاحتياطي ونقل البيانات بين الهواتف -->
+        <section class="panel tools-panel" id="backupSection">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">نقل البيانات بين أجهزتك</p>
+              <h3>النسخ الاحتياطي والاستيراد</h3>
+            </div>
+            <span class="backup-icon">💾</span>
+          </div>
+
+          <p class="muted small-copy">
+            صدّر ملف نسخة احتياطية كاملة من هاتفك القديم (المصاريف، المستلمات، التصنيفات، القوالب، وسعر الصرف)، ثم استورده في هاتفك الجديد بنفس التاريخ والتفاصيل.
+          </p>
+
+          <div class="backup-actions">
+            <button class="primary-button" id="exportBackupBtn" type="button">
+              ⬇ تصدير نسخة احتياطية
+            </button>
+            <button class="secondary-button" id="importBackupBtn" type="button">
+              ⬆ استيراد نسخة احتياطية
+            </button>
+            <input type="file" id="importBackupFile" accept=".json,application/json" hidden>
+          </div>
+        </section>
       </div>
 
       <!-- =====================================================
